@@ -2,6 +2,8 @@
 
 WebSentry is a modular, safe-by-default Python security assessment tool designed to identify common HTTP, cookie, sensitive path exposure, reflected input, open redirect, and REST API/CORS misconfigurations across **authorized lab environments**.
 
+[docs/dashboard.png]
+
 > **Ethical Use Only:** Scan only `localhost` / lab targets (e.g., the included local Flask test app, OWASP Juice Shop, or DVWA) or systems for which you have explicit written permission. WebSentry enforces safe mode by default, rate limiting, timeouts, same-origin redirect blocking, and an explicit authorization confirmation gate.
 
 ## Architecture
