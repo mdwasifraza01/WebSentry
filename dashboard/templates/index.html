@@ -1,0 +1,294 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>WebSentry — Security Assessment Dashboard</title>
+  <style>
+    :root {
+      --bg: #0b0f17;
+      --surface: #121826;
+      --surface-alt: #182133;
+      --border: #25324a;
+      --text: #e6edf7;
+      --muted: #93a4be;
+      --accent: #38bdf8;
+      --critical: #ef4444;
+      --high: #f97316;
+      --medium: #eab308;
+      --low: #22d3ee;
+      --info: #94a3b8;
+      --ok: #22c55e;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+    }
+    header {
+      padding: 20px 32px;
+      border-bottom: 1px solid var(--border);
+      background: #0d1320;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 12px;
+    }
+    header h1 { margin: 0; font-size: 1.35rem; letter-spacing: 0.4px; }
+    header h1 span { color: var(--accent); }
+    .subtitle { color: var(--muted); font-size: 0.85rem; }
+    select, input {
+      background: var(--surface);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 8px 12px;
+      font-size: 0.9rem;
+    }
+    main { max-width: 1240px; margin: 28px auto; padding: 0 24px 60px; }
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+      gap: 14px;
+      margin-bottom: 24px;
+    }
+    .kpi {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 16px;
+    }
+    .kpi .label { color: var(--muted); font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.6px; }
+    .kpi .value { font-size: 1.9rem; font-weight: 700; margin-top: 6px; }
+    .sev-critical { color: var(--critical); }
+    .sev-high { color: var(--high); }
+    .sev-medium { color: var(--medium); }
+    .sev-low { color: var(--low); }
+    .sev-informational { color: var(--info); }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 20px;
+      margin-bottom: 24px;
+    }
+    .bar {
+      display: flex;
+      height: 16px;
+      border-radius: 8px;
+      overflow: hidden;
+      background: var(--surface-alt);
+      margin-top: 12px;
+    }
+    .bar > div { height: 100%; }
+    .controls {
+      display: flex;
+      gap: 12px;
+      flex-wrap: wrap;
+      margin-bottom: 16px;
+    }
+    table { width: 100%; border-collapse: collapse; }
+    th, td {
+      text-align: left;
+      padding: 12px;
+      border-bottom: 1px solid var(--border);
+      vertical-align: top;
+      font-size: 0.9rem;
+    }
+    th { color: var(--muted); font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.5px; }
+    .badge {
+      display: inline-block;
+      padding: 3px 9px;
+      border-radius: 999px;
+      font-size: 0.75rem;
+      font-weight: 600;
+      border: 1px solid currentColor;
+    }
+    details summary {
+      cursor: pointer;
+      color: var(--accent);
+      font-size: 0.85rem;
+      font-weight: 500;
+    }
+    .detail-box {
+      margin-top: 10px;
+      padding: 14px;
+      background: var(--surface-alt);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+    }
+    .detail-box h4 { margin: 10px 0 4px; font-size: 0.82rem; color: var(--accent); text-transform: uppercase; }
+    .detail-box h4:first-child { margin-top: 0; }
+    pre {
+      background: #080b12;
+      border: 1px solid var(--border);
+      padding: 10px 12px;
+      border-radius: 6px;
+      overflow-x: auto;
+      font-size: 0.82rem;
+      color: #cbd5e1;
+      white-space: pre-wrap;
+    }
+    .empty {
+      text-align: center;
+      padding: 60px 20px;
+      color: var(--muted);
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1><span>WebSentry</span> Security Dashboard</h1>
+      <div class="subtitle">Local read-only report viewer (127.0.0.1) &bull; Authorized lab assessments</div>
+    </div>
+    {% if reports %}
+    <form method="get" action="/">
+      <select name="report" onchange="this.form.submit()">
+        {% for r in reports %}
+        <option value="{{ r }}" {% if r == active_report %}selected{% endif %}>{{ r }}</option>
+        {% endfor %}
+      </select>
+    </form>
+    {% endif %}
+  </header>
+
+  <main>
+    {% if not data %}
+    <div class="card empty">
+      <h2>No scan reports found</h2>
+      <p>Run <code>python3 main.py http://127.0.0.1:5000</code> to generate JSON reports in <code>reports/output/</code>.</p>
+    </div>
+    {% else %}
+    {% set counts = data.severity_summary %}
+    {% set total = data.total_findings if data.total_findings > 0 else 1 %}
+
+    <div class="kpi-grid">
+      <div class="kpi">
+        <div class="label">Total Findings</div>
+        <div class="value">{{ data.total_findings }}</div>
+      </div>
+      <div class="kpi">
+        <div class="label">Critical</div>
+        <div class="value sev-critical">{{ counts.Critical }}</div>
+      </div>
+      <div class="kpi">
+        <div class="label">High</div>
+        <div class="value sev-high">{{ counts.High }}</div>
+      </div>
+      <div class="kpi">
+        <div class="label">Medium</div>
+        <div class="value sev-medium">{{ counts.Medium }}</div>
+      </div>
+      <div class="kpi">
+        <div class="label">Low</div>
+        <div class="value sev-low">{{ counts.Low }}</div>
+      </div>
+      <div class="kpi">
+        <div class="label">Informational</div>
+        <div class="value sev-informational">{{ counts.Informational }}</div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div style="display:flex; justify-content:space-between; flex-wrap:wrap; gap:8px;">
+        <div><strong>Target:</strong> {{ data.target_url }}</div>
+        <div class="subtitle">Safe Mode: {{ data.safe_mode }} &bull; Requests: {{ data.requests_sent }} &bull; Completed: {{ data.completed_at }}</div>
+      </div>
+      <div class="bar" aria-label="Severity distribution">
+        <div style="width:{{ (counts.Critical / total) * 100 }}%; background:var(--critical);"></div>
+        <div style="width:{{ (counts.High / total) * 100 }}%; background:var(--high);"></div>
+        <div style="width:{{ (counts.Medium / total) * 100 }}%; background:var(--medium);"></div>
+        <div style="width:{{ (counts.Low / total) * 100 }}%; background:var(--low);"></div>
+        <div style="width:{{ (counts.Informational / total) * 100 }}%; background:var(--info);"></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="controls">
+        <input id="searchInput" type="search" placeholder="Search findings, OWASP, or URL..." oninput="filterRows()" />
+        <select id="severityFilter" onchange="filterRows()">
+          <option value="">All Severities</option>
+          <option value="Critical">Critical</option>
+          <option value="High">High</option>
+          <option value="Medium">Medium</option>
+          <option value="Low">Low</option>
+          <option value="Informational">Informational</option>
+        </select>
+      </div>
+
+      <table id="findingsTable">
+        <thead>
+          <tr>
+            <th>Vulnerability</th>
+            <th>Module</th>
+            <th>OWASP Top 10</th>
+            <th>Severity</th>
+            <th>Status</th>
+            <th>Details &amp; Remediation</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for f in data.findings %}
+          <tr data-severity="{{ f.severity }}">
+            <td><strong>{{ f.vulnerability }}</strong><div class="subtitle">{{ f.affected_url }}</div></td>
+            <td>{{ f.module }}</td>
+            <td>{{ f.owasp_category }}<div class="subtitle">{{ f.owasp_mapping_type }} mapping</div></td>
+            <td><span class="badge sev-{{ f.severity|lower }}">{{ f.severity }}</span></td>
+            <td>{{ f.status }}</td>
+            <td>
+              <details>
+                <summary>Inspect &amp; Remediate</summary>
+                <div class="detail-box">
+                  <h4>Evidence</h4>
+                  <p>{{ f.evidence }}</p>
+                  <h4>Severity Rationale</h4>
+                  <p>{{ f.severity_rationale }}</p>
+                  <h4>Technical Explanation</h4>
+                  <p>{{ f.technical_explanation }}</p>
+                  <h4>Business Impact</h4>
+                  <p>{{ f.business_impact }}</p>
+                  <h4>Remediation</h4>
+                  <p>{{ f.remediation }}</p>
+                  {% for label, snippet in f.remediation_snippets.items() %}
+                  <h4>Example ({{ label }})</h4>
+                  <pre>{{ snippet }}</pre>
+                  {% endfor %}
+                  {% if f.references %}
+                  <h4>References</h4>
+                  <ul>
+                    {% for ref in f.references %}
+                    <li><a href="{{ ref }}" target="_blank" rel="noopener noreferrer" style="color:var(--accent);">{{ ref }}</a></li>
+                    {% endfor %}
+                  </ul>
+                  {% endif %}
+                </div>
+              </details>
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% endif %}
+  </main>
+
+  <script>
+    function filterRows() {
+      const q = document.getElementById('searchInput').value.toLowerCase();
+      const sev = document.getElementById('severityFilter').value;
+      const rows = document.querySelectorAll('#findingsTable tbody tr');
+      rows.forEach(row => {
+        const matchesSev = !sev || row.dataset.severity === sev;
+        const matchesText = !q || row.innerText.toLowerCase().includes(q);
+        row.style.display = (matchesSev && matchesText) ? '' : 'none';
+      });
+    }
+  </script>
+</body>
+</html>

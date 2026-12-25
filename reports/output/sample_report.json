@@ -1,0 +1,368 @@
+{
+  "tool": "WebSentry",
+  "version": "1.0.0",
+  "target_url": "http://127.0.0.1:33513",
+  "started_at": "2026-12-25T06:55:47.674860+00:00",
+  "completed_at": "2026-12-25T06:55:47.887758+00:00",
+  "safe_mode": true,
+  "requests_sent": 20,
+  "modules_executed": [
+    "HTTP Security Headers",
+    "Cookie Security",
+    "Sensitive Paths",
+    "XSS & Open Redirect",
+    "API Security & CORS"
+  ],
+  "total_findings": 16,
+  "severity_summary": {
+    "Critical": 0,
+    "High": 3,
+    "Medium": 4,
+    "Low": 6,
+    "Informational": 3
+  },
+  "findings": [
+    {
+      "vulnerability": "Arbitrary CORS Origin Reflection with Credentials (/api/users)",
+      "affected_url": "http://127.0.0.1:33513/api/users",
+      "module": "API Security & CORS",
+      "owasp_category": "A01:2021 - Broken Access Control",
+      "owasp_mapping_type": "Direct",
+      "severity": "High",
+      "severity_rationale": "Endpoint reflected an untrusted test Origin while allowing credentials, enabling cross-origin authenticated reads from any site.",
+      "status": "Confirmed Vulnerability",
+      "evidence": "Sent Origin: https://untrusted-origin.example.invalid -> Received ACAO: https://untrusted-origin.example.invalid, ACAC: true",
+      "technical_explanation": "The server echoes the request Origin header directly into Access-Control-Allow-Origin without validating it against an allowlist.",
+      "business_impact": "Malicious websites visited by logged-in users could read sensitive API data cross-origin.",
+      "remediation": "Validate Origin against an exact allowlist and add 'Vary: Origin'.",
+      "remediation_snippets": {
+        "flask_cors": "from flask_cors import CORS\n\n# Restrict origins strictly to trusted domains; never pair '*' with credentials\nCORS(\n    app,\n    resources={r'/api/*': {'origins': ['https://app.example.com']}},\n    supports_credentials=True,\n    methods=['GET', 'POST', 'PUT', 'DELETE'],\n)",
+        "nginx": "set $cors_origin \"\";\nif ($http_origin ~* \"^https://app\\.example\\.com$\") {\n    set $cors_origin $http_origin;\n}\nadd_header Access-Control-Allow-Origin $cors_origin always;\nadd_header Vary \"Origin\" always;"
+      },
+      "references": [
+        "https://portswigger.net/web-security/cors"
+      ]
+    },
+    {
+      "vulnerability": "Unauthenticated Sensitive JSON Field Indicators (/api/users)",
+      "affected_url": "http://127.0.0.1:33513/api/users",
+      "module": "API Security & CORS",
+      "owasp_category": "A01:2021 - Broken Access Control",
+      "owasp_mapping_type": "Direct",
+      "severity": "High",
+      "severity_rationale": "Endpoint returned HTTP 200 without authentication and contained field names associated with credentials, tokens, or PII.",
+      "status": "Potential Vulnerability",
+      "evidence": "Unauthenticated HTTP 200 JSON contained sensitive key names: api_key, email (values intentionally NOT stored).",
+      "technical_explanation": "Missing authentication or overly broad DTO serialization can expose sensitive fields directly to unauthenticated callers.",
+      "business_impact": "Unauthorized disclosure of user PII, tokens, or internal secrets.",
+      "remediation": "Require authentication and authorization on sensitive endpoints and return minimal response DTOs excluding secrets.",
+      "remediation_snippets": {
+        "flask": "from functools import wraps\nfrom flask import abort, g\n\ndef require_auth(fn):\n    @wraps(fn)\n    def wrapper(*args, **kwargs):\n        if not getattr(g, 'authenticated_user', None):\n            abort(401, description='Authentication required')\n        return fn(*args, **kwargs)\n    return wrapper\n\n@app.route('/api/users')\n@require_auth\ndef list_users():\n    # Enforce role-based authorization & return minimal DTO fields (no secrets/PII)\n    ..."
+      },
+      "references": [
+        "https://owasp.org/API-Security/editions/2023/en/0xa1-broken-object-level-authorization/",
+        "https://owasp.org/API-Security/editions/2023/en/0xa3-broken-object-property-level-authorization/"
+      ]
+    },
+    {
+      "vulnerability": "Potential Sensitive Path Exposure (/.env)",
+      "affected_url": "http://127.0.0.1:33513/.env",
+      "module": "Sensitive Paths",
+      "owasp_category": "A01:2021 - Broken Access Control",
+      "owasp_mapping_type": "Direct",
+      "severity": "High",
+      "severity_rationale": "Environment files frequently contain secrets, database credentials, and API keys.",
+      "status": "Potential Vulnerability",
+      "evidence": "HTTP 200, Content-Type: 'text/plain', Content-Length: 40. Content was NOT downloaded.",
+      "technical_explanation": "Safe indicator check detected HTTP 200 for '/.env' after baseline soft-404 comparison. WebSentry intentionally avoids downloading file contents to prevent accidental secret exposure.",
+      "business_impact": "If genuinely exposed, this file may leak credentials, source metadata, or internal API architecture.",
+      "remediation": "Restrict public access to '/.env' at the web server/reverse proxy layer and verify secrets are stored outside the web root.",
+      "remediation_snippets": {
+        "nginx": "# Block access to hidden dotfiles (.env, .git) and backup directories\nlocation ~ /\\. {\n    deny all;\n    return 404;\n}\nlocation ~* ^/(backup|backups|dump|\\.env) {\n    deny all;\n    return 404;\n}",
+        "architecture": "Store secrets in a secret manager (e.g., Vault, AWS Secrets Manager) or environment variables outside the web root. Gate OpenAPI/Swagger docs behind authentication in production."
+      },
+      "references": [
+        "https://owasp.org/Top10/A01_2021-Broken_Access_Control/",
+        "https://owasp.org/Top10/A05_2021-Security_Misconfiguration/"
+      ]
+    },
+    {
+      "vulnerability": "Insecure Cookie Configuration (session_id)",
+      "affected_url": "http://127.0.0.1:33513",
+      "module": "Cookie Security",
+      "owasp_category": "A07:2021 - Identification and Authentication Failures",
+      "owasp_mapping_type": "Related",
+      "severity": "Medium",
+      "severity_rationale": "Cookie 'session_id' appears session- or auth-related and lacks HttpOnly, Secure, SameSite. Exposure risk rises materially if combined with XSS or non-TLS transport.",
+      "status": "Confirmed Vulnerability",
+      "evidence": "Set-Cookie: session_id=<redacted>; missing [HttpOnly, Secure, SameSite]",
+      "technical_explanation": "Without httponly, client-side scripts (if xss occurs) can read the cookie via document.cookie; without secure, the browser may transmit the cookie over unencrypted http; without samesite, the cookie is sent on cross-site requests, increasing csrf exposure.",
+      "business_impact": "Could lead to session hijacking, unauthorized account actions (CSRF), or accidental exposure of session identifiers over untrusted networks.",
+      "remediation": "Set HttpOnly, Secure, SameSite attributes on cookie 'session_id' and enforce HTTPS.",
+      "remediation_snippets": {
+        "flask": "app.config.update(\n    SESSION_COOKIE_SECURE=True,\n    SESSION_COOKIE_HTTPONLY=True,\n    SESSION_COOKIE_SAMESITE='Lax',  # Use 'Strict' for high-sensitivity flows\n)\n\n# For custom cookies:\nresponse.set_cookie(\n    'session_id', token, secure=True, httponly=True, samesite='Lax'\n)",
+        "nginx": "proxy_cookie_flags ~ secure httponly samesite=lax;"
+      },
+      "references": [
+        "https://owasp.org/www-community/controls/SecureCookieAttribute",
+        "https://owasp.org/www-community/HttpOnly",
+        "https://owasp.org/www-community/SameSite"
+      ]
+    },
+    {
+      "vulnerability": "Missing Content-Security-Policy Header",
+      "affected_url": "http://127.0.0.1:33513",
+      "module": "HTTP Security Headers",
+      "owasp_category": "A05:2021 - Security Misconfiguration",
+      "owasp_mapping_type": "Direct",
+      "severity": "Medium",
+      "severity_rationale": "Missing CSP removes a key defense-in-depth layer against XSS and content injection; exploitability still depends on whether an injection sink exists.",
+      "status": "Confirmed Vulnerability",
+      "evidence": "Response status 200 did not include header 'Content-Security-Policy'.",
+      "technical_explanation": "Content-Security-Policy restricts which scripts, styles, objects, and frames a browser is allowed to load or execute.",
+      "business_impact": "Increases the blast radius of any XSS or unauthorized third-party script injection vulnerability.",
+      "remediation": "Define a strict Content-Security-Policy restricting script, style, object, and frame sources.",
+      "remediation_snippets": {
+        "nginx": "add_header Content-Security-Policy \"default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'\" always;",
+        "flask": "@app.after_request\ndef set_security_headers(response):\n    response.headers['Content-Security-Policy'] = (\n        \"default-src 'self'; script-src 'self'; object-src 'none'; \"\n        \"frame-ancestors 'none'; base-uri 'self'\"\n    )\n    return response"
+      },
+      "references": [
+        "https://owasp.org/www-project-secure-headers/#content-security-policy"
+      ]
+    },
+    {
+      "vulnerability": "Open Redirect Indicator (param: next)",
+      "affected_url": "http://127.0.0.1:33513?next=<external-marker>",
+      "module": "XSS & Open Redirect",
+      "owasp_category": "A01:2021 - Broken Access Control",
+      "owasp_mapping_type": "Related",
+      "severity": "Medium",
+      "severity_rationale": "Server redirected directly to an external non-routable test origin (example.invalid) without allowlist validation.",
+      "status": "Confirmed Vulnerability",
+      "evidence": "HTTP 302 Location header pointed to 'https://example.invalid/websentry-redirect-check' when 'next' was set to safe marker.",
+      "technical_explanation": "The application accepted a full external URL in a redirect parameter and returned it directly in the HTTP Location response header.",
+      "business_impact": "Attackers can abuse trusted brand URLs to redirect users to phishing pages or weaken OAuth redirect flows.",
+      "remediation": "Restrict redirect targets to relative paths matched against a strict server-side allowlist.",
+      "remediation_snippets": {
+        "flask": "from urllib.parse import urlparse\n\nALLOWED_PATHS = {'/dashboard', '/account', '/home'}\n\ndef is_safe_local_redirect(target: str) -> bool:\n    parsed = urlparse(target)\n    return (not parsed.scheme and not parsed.netloc and target.startswith('/')\n            and not target.startswith('//') and target in ALLOWED_PATHS)\n\nnext_url = request.args.get('next', '/dashboard')\nreturn redirect(next_url if is_safe_local_redirect(next_url) else '/dashboard')"
+      },
+      "references": [
+        "https://cheatsheetseries.owasp.org/cheatsheets/Unvalidated_Redirects_and_Forwards_Cheat_Sheet.html"
+      ]
+    },
+    {
+      "vulnerability": "Reflected Input Indicator (param: q)",
+      "affected_url": "http://127.0.0.1:33513?q=<marker>",
+      "module": "XSS & Open Redirect",
+      "owasp_category": "A03:2021 - Injection",
+      "owasp_mapping_type": "Direct",
+      "severity": "Medium",
+      "severity_rationale": "Input reflected without clear context-aware encoding indicator; manual confirmation required because WebSentry intentionally does not execute JavaScript payloads.",
+      "status": "Potential Vulnerability",
+      "evidence": "Query parameter 'q' reflected harmless marker 'wsprobe9420255eb2'. Harmless marker reflected inside HTML attribute 'data-q' of <div>.",
+      "technical_explanation": "When untrusted query parameters are rendered back into HTML without context-aware output encoding, applications may be susceptible to Reflected Cross-Site Scripting (XSS).",
+      "business_impact": "Confirmed XSS can allow attackers to execute arbitrary actions in a victim's browser session or steal non-HttpOnly data.",
+      "remediation": "Use template auto-escaping (e.g., Jinja2 without |safe), apply context-aware output encoding, and enforce a strict Content-Security-Policy.",
+      "remediation_snippets": {
+        "flask_jinja": "# Always rely on Jinja2 auto-escaping; avoid |safe or Markup() on untrusted input\nfrom markupsafe import escape\n\n@app.route('/search')\ndef search():\n    query = request.args.get('q', '')\n    return render_template('search.html', query=query)  # {{ query }} is auto-escaped\n    # If constructing text manually: f'<p>Results for {escape(query)}</p>'",
+        "defense_in_depth": "Combine context-aware output encoding (HTML, attribute, JS, URL contexts) with input validation (allowlists) and a strict Content-Security-Policy."
+      },
+      "references": [
+        "https://owasp.org/Top10/A03_2021-Injection/",
+        "https://cheatsheetseries.owasp.org/cheatsheets/Cross_Site_Scripting_Prevention_Cheat_Sheet.html"
+      ]
+    },
+    {
+      "vulnerability": "Permissive HTTP Methods Advertised (/api/users)",
+      "affected_url": "http://127.0.0.1:33513/api/users",
+      "module": "API Security & CORS",
+      "owasp_category": "A05:2021 - Security Misconfiguration",
+      "owasp_mapping_type": "Related",
+      "severity": "Low",
+      "severity_rationale": "Advertising state-changing or TRACE methods requires verifying that proper authentication/authorization guards protect them.",
+      "status": "Informational",
+      "evidence": "OPTIONS advertised Allow/Methods: GET, POST, PUT, DELETE, OPTIONS (flagged: PUT, DELETE).",
+      "technical_explanation": "Excessive HTTP methods widen the attack surface if not explicitly restricted and authenticated.",
+      "business_impact": "TRACE can reflect headers; unprotected PUT/DELETE could allow data modification.",
+      "remediation": "Disable TRACE and explicitly allowlist only required HTTP methods per route.",
+      "remediation_snippets": {
+        "flask_cors": "from flask_cors import CORS\n\n# Restrict origins strictly to trusted domains; never pair '*' with credentials\nCORS(\n    app,\n    resources={r'/api/*': {'origins': ['https://app.example.com']}},\n    supports_credentials=True,\n    methods=['GET', 'POST', 'PUT', 'DELETE'],\n)",
+        "nginx": "set $cors_origin \"\";\nif ($http_origin ~* \"^https://app\\.example\\.com$\") {\n    set $cors_origin $http_origin;\n}\nadd_header Access-Control-Allow-Origin $cors_origin always;\nadd_header Vary \"Origin\" always;"
+      },
+      "references": [
+        "https://owasp.org/www-project-web-security-testing-guide/latest/4-Web_Application_Security_Testing/02-Configuration_and_Deployment_Management_Testing/06-Test_HTTP_Methods"
+      ]
+    },
+    {
+      "vulnerability": "Wildcard CORS Origin (/api/health)",
+      "affected_url": "http://127.0.0.1:33513/api/health",
+      "module": "API Security & CORS",
+      "owasp_category": "A05:2021 - Security Misconfiguration",
+      "owasp_mapping_type": "Direct",
+      "severity": "Low",
+      "severity_rationale": "Wildcard ACAO without credentials is safe for truly public read-only APIs, but risky if the endpoint returns sensitive or internal data.",
+      "status": "Informational",
+      "evidence": "Access-Control-Allow-Origin: * (Allow-Credentials not set to true).",
+      "technical_explanation": "Any external origin is allowed to read non-credentialed responses from this endpoint.",
+      "business_impact": "Acceptable for public APIs, unintended for private or internal services.",
+      "remediation": "Restrict Access-Control-Allow-Origin to trusted frontend domains if data is non-public.",
+      "remediation_snippets": {
+        "flask_cors": "from flask_cors import CORS\n\n# Restrict origins strictly to trusted domains; never pair '*' with credentials\nCORS(\n    app,\n    resources={r'/api/*': {'origins': ['https://app.example.com']}},\n    supports_credentials=True,\n    methods=['GET', 'POST', 'PUT', 'DELETE'],\n)",
+        "nginx": "set $cors_origin \"\";\nif ($http_origin ~* \"^https://app\\.example\\.com$\") {\n    set $cors_origin $http_origin;\n}\nadd_header Access-Control-Allow-Origin $cors_origin always;\nadd_header Vary \"Origin\" always;"
+      },
+      "references": [
+        "https://developer.mozilla.org/en-US/docs/Web/HTTP/CORS"
+      ]
+    },
+    {
+      "vulnerability": "Missing Referrer-Policy Header",
+      "affected_url": "http://127.0.0.1:33513",
+      "module": "HTTP Security Headers",
+      "owasp_category": "A05:2021 - Security Misconfiguration",
+      "owasp_mapping_type": "Direct",
+      "severity": "Low",
+      "severity_rationale": "Rated Low since leakage depends on whether sensitive tokens, IDs, or paths appear in URLs.",
+      "status": "Confirmed Vulnerability",
+      "evidence": "Response status 200 did not include header 'Referrer-Policy'.",
+      "technical_explanation": "Referrer-Policy limits how much referrer URL information is shared when navigating to other origins.",
+      "business_impact": "Full URLs (potentially containing session hints or search queries) could leak to external sites via the Referer header.",
+      "remediation": "Restrict referrer leakage across origins while preserving same-origin telemetry.",
+      "remediation_snippets": {
+        "nginx": "add_header Referrer-Policy \"strict-origin-when-cross-origin\" always;",
+        "flask": "response.headers['Referrer-Policy'] = 'strict-origin-when-cross-origin'"
+      },
+      "references": [
+        "https://owasp.org/www-project-secure-headers/#referrer-policy"
+      ]
+    },
+    {
+      "vulnerability": "Missing X-Content-Type-Options Header",
+      "affected_url": "http://127.0.0.1:33513",
+      "module": "HTTP Security Headers",
+      "owasp_category": "A05:2021 - Security Misconfiguration",
+      "owasp_mapping_type": "Direct",
+      "severity": "Low",
+      "severity_rationale": "Rated Low because MIME-sniffing issues typically require uploaded or user-controlled files served with ambiguous types.",
+      "status": "Confirmed Vulnerability",
+      "evidence": "Response status 200 did not include header 'X-Content-Type-Options'.",
+      "technical_explanation": "Setting X-Content-Type-Options: nosniff disables browser MIME-type sniffing.",
+      "business_impact": "Older or permissive browser behaviors could interpret non-executable files (e.g., text/plain) as executable scripts.",
+      "remediation": "Disable MIME-type sniffing so browsers strictly honor the declared Content-Type.",
+      "remediation_snippets": {
+        "nginx": "add_header X-Content-Type-Options \"nosniff\" always;",
+        "flask": "response.headers['X-Content-Type-Options'] = 'nosniff'"
+      },
+      "references": [
+        "https://owasp.org/www-project-secure-headers/#x-content-type-options"
+      ]
+    },
+    {
+      "vulnerability": "Missing X-Frame-Options Header",
+      "affected_url": "http://127.0.0.1:33513",
+      "module": "HTTP Security Headers",
+      "owasp_category": "A05:2021 - Security Misconfiguration",
+      "owasp_mapping_type": "Direct",
+      "severity": "Low",
+      "severity_rationale": "Rated Low unless CSP frame-ancestors is also absent, as clickjacking requires user interaction against sensitive state-changing actions.",
+      "status": "Confirmed Vulnerability",
+      "evidence": "Response status 200 did not include header 'X-Frame-Options'.",
+      "technical_explanation": "X-Frame-Options controls whether a browser may render the page inside <frame>, <iframe>, or <object> elements.",
+      "business_impact": "Attack pages could embed this application in a hidden iframe to trick authenticated users into unintended clicks.",
+      "remediation": "Prevent clickjacking by denying framing (or pair with CSP frame-ancestors 'none').",
+      "remediation_snippets": {
+        "nginx": "add_header X-Frame-Options \"DENY\" always;",
+        "flask": "response.headers['X-Frame-Options'] = 'DENY'"
+      },
+      "references": [
+        "https://owasp.org/www-project-secure-headers/#x-frame-options"
+      ]
+    },
+    {
+      "vulnerability": "Potential Sensitive Path Exposure (/swagger.json)",
+      "affected_url": "http://127.0.0.1:33513/swagger.json",
+      "module": "Sensitive Paths",
+      "owasp_category": "A05:2021 - Security Misconfiguration",
+      "owasp_mapping_type": "Related",
+      "severity": "Low",
+      "severity_rationale": "Public API schemas aid reconnaissance by listing endpoints and parameters, though exposure alone may be intentional.",
+      "status": "Potential Vulnerability",
+      "evidence": "HTTP 200, Content-Type: 'application/json', Content-Length: unspecified. Content was NOT downloaded.",
+      "technical_explanation": "Safe indicator check detected HTTP 200 for '/swagger.json' after baseline soft-404 comparison. WebSentry intentionally avoids downloading file contents to prevent accidental secret exposure.",
+      "business_impact": "If genuinely exposed, this file may leak credentials, source metadata, or internal API architecture.",
+      "remediation": "Restrict public access to '/swagger.json' at the web server/reverse proxy layer and verify secrets are stored outside the web root.",
+      "remediation_snippets": {
+        "nginx": "# Block access to hidden dotfiles (.env, .git) and backup directories\nlocation ~ /\\. {\n    deny all;\n    return 404;\n}\nlocation ~* ^/(backup|backups|dump|\\.env) {\n    deny all;\n    return 404;\n}",
+        "architecture": "Store secrets in a secret manager (e.g., Vault, AWS Secrets Manager) or environment variables outside the web root. Gate OpenAPI/Swagger docs behind authentication in production."
+      },
+      "references": [
+        "https://owasp.org/Top10/A01_2021-Broken_Access_Control/",
+        "https://owasp.org/Top10/A05_2021-Security_Misconfiguration/"
+      ]
+    },
+    {
+      "vulnerability": "Missing Permissions-Policy Header",
+      "affected_url": "http://127.0.0.1:33513",
+      "module": "HTTP Security Headers",
+      "owasp_category": "A05:2021 - Security Misconfiguration",
+      "owasp_mapping_type": "Direct",
+      "severity": "Informational",
+      "severity_rationale": "Rated Informational/hardening because absence alone is not directly exploitable without an embedded script or iframe abuse scenario.",
+      "status": "Confirmed Vulnerability",
+      "evidence": "Response status 200 did not include header 'Permissions-Policy'.",
+      "technical_explanation": "Permissions-Policy allows applications to disable unneeded browser APIs and sensors.",
+      "business_impact": "Embedded third-party contexts are not explicitly blocked from requesting camera, microphone, or geolocation permissions.",
+      "remediation": "Explicitly disable sensitive browser features the application does not require.",
+      "remediation_snippets": {
+        "nginx": "add_header Permissions-Policy \"geolocation=(), microphone=(), camera=()\" always;",
+        "flask": "response.headers['Permissions-Policy'] = 'geolocation=(), microphone=(), camera=()'"
+      },
+      "references": [
+        "https://owasp.org/www-project-secure-headers/#permissions-policy"
+      ]
+    },
+    {
+      "vulnerability": "Missing Strict-Transport-Security Header",
+      "affected_url": "http://127.0.0.1:33513",
+      "module": "HTTP Security Headers",
+      "owasp_category": "A05:2021 - Security Misconfiguration",
+      "owasp_mapping_type": "Direct",
+      "severity": "Informational",
+      "severity_rationale": "Target uses HTTP rather than HTTPS; HSTS is ignored by browsers over plain HTTP and should be enabled once TLS is deployed.",
+      "status": "Confirmed Vulnerability",
+      "evidence": "Response status 200 did not include header 'Strict-Transport-Security'.",
+      "technical_explanation": "HSTS instructs browsers to always communicate over HTTPS for a specified max-age duration.",
+      "business_impact": "First-time visitors typing the domain without https:// may be downgraded to unencrypted HTTP on untrusted networks.",
+      "remediation": "Enforce HTTPS using HSTS with a minimum 1-year max-age once TLS is verified on all subdomains.",
+      "remediation_snippets": {
+        "nginx": "add_header Strict-Transport-Security \"max-age=31536000; includeSubDomains\" always;",
+        "flask": "@app.after_request\ndef set_hsts(response):\n    if request.is_secure:\n        response.headers['Strict-Transport-Security'] = (\n            'max-age=31536000; includeSubDomains'\n        )\n    return response"
+      },
+      "references": [
+        "https://owasp.org/www-project-secure-headers/#http-strict-transport-security"
+      ]
+    },
+    {
+      "vulnerability": "Potential Sensitive Path Exposure (/robots.txt)",
+      "affected_url": "http://127.0.0.1:33513/robots.txt",
+      "module": "Sensitive Paths",
+      "owasp_category": "A05:2021 - Security Misconfiguration",
+      "owasp_mapping_type": "Related",
+      "severity": "Informational",
+      "severity_rationale": "robots.txt is normally public, but entries can inadvertently highlight hidden admin or internal paths.",
+      "status": "Informational",
+      "evidence": "HTTP 200, Content-Type: 'text/plain', Content-Length: unspecified. Content was NOT downloaded.",
+      "technical_explanation": "Safe indicator check detected HTTP 200 for '/robots.txt' after baseline soft-404 comparison. WebSentry intentionally avoids downloading file contents to prevent accidental secret exposure.",
+      "business_impact": "If genuinely exposed, this file may leak credentials, source metadata, or internal API architecture.",
+      "remediation": "Restrict public access to '/robots.txt' at the web server/reverse proxy layer and verify secrets are stored outside the web root.",
+      "remediation_snippets": {
+        "nginx": "# Block access to hidden dotfiles (.env, .git) and backup directories\nlocation ~ /\\. {\n    deny all;\n    return 404;\n}\nlocation ~* ^/(backup|backups|dump|\\.env) {\n    deny all;\n    return 404;\n}",
+        "architecture": "Store secrets in a secret manager (e.g., Vault, AWS Secrets Manager) or environment variables outside the web root. Gate OpenAPI/Swagger docs behind authentication in production."
+      },
+      "references": [
+        "https://owasp.org/Top10/A01_2021-Broken_Access_Control/",
+        "https://owasp.org/Top10/A05_2021-Security_Misconfiguration/"
+      ]
+    }
+  ],
+  "errors": []
+}
